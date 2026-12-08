@@ -15,6 +15,7 @@
   <header class="topbar">
     <button class="icon-btn" id="prevMonth" aria-label="前の月">‹</button>
     <h1 id="monthLabel" aria-live="polite">----年--月</h1>
+    <button class="cloud-badge" id="cloudBadge" data-go="settings" hidden aria-label="クラウド同期の状態">☁</button>
     <button class="icon-btn" id="nextMonth" aria-label="次の月">›</button>
   </header>
 
@@ -79,6 +80,33 @@
 
     <!-- 設定 -->
     <section id="view-settings" class="view" hidden aria-label="設定">
+      <div class="card" id="cloudCard">
+        <h2>クラウド同期(Google スプレッドシート)</h2>
+        <p class="sync-status" id="syncStatus" role="status"></p>
+        <form id="cloudForm" class="stack mt" autocomplete="off">
+          <p class="small muted">スプレッドシートに保存すると、スマホ・PCのどこからでも同じデータを見られ、Muse がカードの利用通知を読み取って自動で記録できるようになります。</p>
+          <details class="guide">
+            <summary>設定のしかた(初回だけ・約5分)</summary>
+            <ol class="small">
+              <li><a href="https://sheets.new" target="_blank" rel="noopener">新しいスプレッドシート</a>を作り、名前を「Kakei 家計簿」などにします。</li>
+              <li>メニューの <b>拡張機能 → Apps Script</b> を開きます。</li>
+              <li>下のボタンでコードをコピーし、エディタの中身(<code>function myFunction…</code>)をすべて消して貼り付け、保存(💾)します。<br>
+                <button type="button" class="btn mt" id="copyGas">Apps Script のコードをコピー</button></li>
+              <li>上部の関数の選択欄で <b>setup</b> を選んで <b>実行</b>。権限の確認が出たら自分のアカウントで許可します(「このアプリは確認されていません」→「詳細」→「安全ではないページに移動」)。<br>実行ログに出る <b>トークン</b> を控えます。</li>
+              <li>右上の <b>デプロイ → 新しいデプロイ</b> → 種類「ウェブアプリ」、実行ユーザー「自分」、アクセスできるユーザー「全員」でデプロイし、<b>ウェブアプリのURL</b>(…/exec)をコピーします。</li>
+              <li>下の欄にURLとトークンを入れて「接続する」を押します。ほかの端末でも同じURLとトークンで接続できます。</li>
+            </ol>
+          </details>
+          <label class="field"><span class="small muted">ウェブアプリのURL</span><input id="cloudUrl" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec"></label>
+          <label class="field"><span class="small muted">トークン</span><input id="cloudToken" type="password" autocomplete="off" placeholder="setup の実行ログに出た文字列"></label>
+          <button class="btn primary" type="submit">接続する</button>
+        </form>
+        <div id="cloudOn" class="stack mt" hidden>
+          <button class="btn" id="cloudSyncNow" type="button">今すぐ同期</button>
+          <button class="btn danger" id="cloudOff" type="button">接続を解除</button>
+        </div>
+      </div>
+
       <div class="card">
         <h2>月の予算</h2>
         <form id="budgetForm" class="quick-row">
@@ -113,10 +141,23 @@
 
       <div class="card muse">
         <h2>Muse 連携</h2>
-        <p class="small muted">Muse にこのページを開かせるか、下のボタンで内容をコピーして Muse に渡します。</p>
+        <div id="museCloud" hidden>
+          <p class="small muted">Muse にカードの利用通知(メール・プッシュ通知)を読ませると、届くたびにスプレッドシートへ自動で記録され、この画面にも反映されます。下の指示文を Muse に一度渡してください。</p>
+          <div class="stack mt">
+            <button class="btn primary" id="copyCloudGuide">Muse への指示文をコピー(通知の自動記録)</button>
+          </div>
+          <details>
+            <summary>通知のテスト送信</summary>
+            <p class="small muted">カード会社からの通知の本文を貼り付けて、正しく読み取れるか試せます(実際に記録されます)。</p>
+            <textarea id="notifyText" rows="4" placeholder="例: 【楽天カード】カード利用お知らせメール&#10;■利用日: 2026/12/08&#10;■利用先: セブン-イレブン&#10;■利用金額: 1,234 円"></textarea>
+            <button class="btn" id="notifyTest" type="button">送信して読み取る</button>
+            <p class="small mt" id="notifyResult" role="status"></p>
+          </details>
+        </div>
+        <p class="small muted" id="museLocal">Muse にこのページを開かせるか、下のボタンで内容をコピーして Muse に渡します。カードの利用通知から自動で記録するには、上の「クラウド同期」を設定してください。</p>
         <div class="stack mt">
           <button class="btn" id="copySummary">今月のまとめを Muse 用にコピー</button>
-          <button class="btn" id="copyGuide">Muse への指示文をコピー</button>
+          <button class="btn" id="copyGuide">Muse への指示文をコピー(この端末への記帳)</button>
         </div>
         <details>
           <summary>Muse からの記帳データを貼り付け</summary>
@@ -124,7 +165,7 @@
           <textarea id="museInput" rows="5" placeholder='[{"date":"2026-11-27","amount":850,"category":"食費","memo":"ランチ"}]'></textarea>
           <button class="btn primary" id="museImport">取り込む</button>
         </details>
-        <details>
+        <details id="urlDetails">
           <summary>URL で記帳する(Muse・ショートカット向け)</summary>
           <p class="small muted">次の形の URL を開くと、そのまま記帳されます。</p>
           <code class="url" id="urlExample"></code>
@@ -139,7 +180,7 @@
           <label class="btn">JSON を読み込む<input type="file" id="importFile" accept="application/json,.json" hidden></label>
           <button class="btn danger" id="resetAll">すべてのデータを削除</button>
         </div>
-        <p class="small muted mt">データはこの端末のブラウザ内だけに保存されます。</p>
+        <p class="small muted mt" id="dataNote">データはこの端末のブラウザ内だけに保存されます。</p>
       </div>
     </section>
   </main>

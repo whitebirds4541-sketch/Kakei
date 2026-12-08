@@ -38,11 +38,12 @@
     const now = Date.now();
     const added = list.map((e) => ({ id: uid(), createdAt: now, ...e }));
     state.entries.push(...added);
+    track({ ids: added.map((a) => a.id) });
     save(); render();
     if (!silent && added.length) {
       const ids = new Set(added.map((a) => a.id));
       const msg = added.length === 1 ? `${added[0].category} ${yen(added[0].amount)} を記録しました` : `${added.length}件を記録しました`;
-      toast(msg, () => { state.entries = state.entries.filter((e) => !ids.has(e.id)); save(); render(); });
+      toast(msg, () => { state.entries = state.entries.filter((e) => !ids.has(e.id)); track({ deletes: [...ids] }); save(); render(); });
     }
     return added;
   }
@@ -50,8 +51,9 @@
     const i = state.entries.findIndex((e) => e.id === id);
     if (i < 0) return;
     const [old] = state.entries.splice(i, 1);
+    track({ deletes: [id] });
     save(); render();
-    toast('削除しました', () => { state.entries.push(old); save(); render(); });
+    toast('削除しました', () => { state.entries.push(old); track({ ids: [id] }); save(); render(); });
   }
   const inMonth = (m) => state.entries.filter((e) => e.date.startsWith(m));
   const sortDesc = (a, b) => (b.date.localeCompare(a.date)) || (b.createdAt - a.createdAt);
@@ -76,7 +78,7 @@
     let cls = e.type, sign = e.type === 'income' ? '+' : '−', note = '';
     if (e.type === 'expense' && e.amount < 0) { cls = 'refund'; sign = '+'; note = '<small>返金</small>'; }
     else if (isInvest(e)) { cls = 'investamt'; note = '<small>投資</small>'; }
-    const sub = [e.category, `${+mm}/${+dd}`, e.src && (e.src + (e.holder ? '・' + e.holder.split(' ').pop() : ''))].filter(Boolean).join(' · ');
+    const sub = [e.category, `${+mm}/${+dd}`, e.src && (e.src + (e.holder ? '・' + e.holder.split(' ').pop() : '')), e.status === 'notified' && '通知', e.status === 'muse' && 'Muse'].filter(Boolean).join(' · ');
     return `<li><button class="tx" data-id="${e.id}" aria-label="${esc(e.category)} ${e.amount}円 ${esc(e.memo)} を編集">
       <span class="tx-icon" aria-hidden="true">${iconOf(e.type, e.category)}</span>
       <span class="tx-main"><p>${esc(e.memo || e.category)}</p><p class="small muted">${esc(sub)}</p></span>
@@ -265,10 +267,12 @@
       const e = state.entries.find((x) => x.id === editing);
       const catChanged = e.category !== data.category && e.type === data.type;
       Object.assign(e, data);
+      track({ ids: [e.id] });
       let msg = '更新しました';
-      if (catChanged && e.src && e.memo) { // 明細から取り込んだお店は仕分けを覚える
+      if (catChanged && e.src && e.memo) { // 明細・通知から取り込んだお店は仕分けを覚える
         const k = P.merchantKey(e.memo);
         state.rules[k] = data.category;
+        track({ settings: true });
         msg = `次回から「${k}」は ${data.category} に仕分けます`;
       }
       save(); render(); toast(msg);
@@ -319,11 +323,12 @@
       const old = list[catEditing].name;
       list[catEditing] = { ...list[catEditing], ...data };
       if (old !== name) { // 名前変更を記録とルールにも反映
-        state.entries.forEach((e) => { if (e.type === catType && e.category === old) e.category = name; });
+        state.entries.forEach((e) => { if (e.type === catType && e.category === old) { e.category = name; track({ ids: [e.id] }); } });
         Object.keys(state.rules).forEach((k) => { if (state.rules[k] === old) state.rules[k] = name; });
       }
       toast('保存しました');
     }
+    track({ settings: true });
     save(); render();
   });
   $('#catDelete').addEventListener('click', () => {
@@ -333,14 +338,15 @@
     const rest = list.filter((_, i) => i !== catEditing);
     const fallback = P.fallbackCategory(catType, { [catType]: rest });
     if (!confirm(`「${c.name}」を削除しますか?${n ? `\n${n}件の記録は「${fallback}」に移ります。` : ''}`)) return;
-    state.entries.forEach((e) => { if (e.type === catType && e.category === c.name) e.category = fallback; });
+    state.entries.forEach((e) => { if (e.type === catType && e.category === c.name) { e.category = fallback; track({ ids: [e.id] }); } });
+    track({ settings: true });
     Object.keys(state.rules).forEach((k) => { if (state.rules[k] === c.name) delete state.rules[k]; });
     list.splice(catEditing, 1);
     catSheet.close(); save(); render(); toast('削除しました');
   });
   $('#ruleList').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-rule]'); if (!b) return;
-    delete state.rules[b.dataset.rule]; save(); renderSettings();
+    delete state.rules[b.dataset.rule]; track({ settings: true }); save(); renderSettings();
   });
 
   // ---------- PDF明細の取り込み ----------
@@ -363,7 +369,7 @@
       const pages = await window.KakeiPdf.extractLines(data, { PDFLib: window.PDFLib, glyphs: window.KakeiGlyphs });
       const st = window.KakeiPdf.parseStatement(pages);
       if (!st.items.length) { toast('明細の行が見つかりませんでした(画像だけのPDFは読めません)'); return; }
-      const existing = new Set(state.entries.map(dupKey));
+      const existing = new Set(state.entries.filter((e) => e.status !== 'notified').map(dupKey)); // 通知分は下で照合する
       const rows = st.items.filter((i) => i.kind !== 'payment').map((i, n) => {
         const memo = P.cleanMerchant(i.desc).slice(0, 60);
         const r = { n, date: i.date, amount: i.amount, memo, sub: i.sub, kind: i.kind, holder: i.holder || '', src: st.issuer };
@@ -371,6 +377,15 @@
         r.dup = existing.has(dupKey(r));
         r.on = !r.dup;
         return r;
+      });
+      // 通知(Muse)で先に記録した支払いと照合: 金額が同じで日付が3日以内
+      const notified = state.entries.filter((e) => e.type === 'expense' && e.status === 'notified');
+      const used = new Set();
+      const days = (a, b) => Math.abs(new Date(a) - new Date(b)) / 864e5;
+      rows.forEach((r) => {
+        if (r.dup) return;
+        const c = notified.find((e) => !used.has(e.id) && e.amount === r.amount && days(e.date, r.date) <= 3 && (!e.src || e.src === 'カード' || e.src === r.src));
+        if (c) { used.add(c.id); r.match = c.id; r.category = c.category; }
       });
       imp = { st, rows, payments: st.items.filter((i) => i.kind === 'payment'), open: new Set() };
       renderImport();
@@ -410,7 +425,7 @@
         <span class="num">${signedYen(total)}</span></summary>
         ${list.map((r) => `<div class="imp-row ${active(r) ? '' : 'off'}">
           <input type="checkbox" data-n="${r.n}" ${r.on ? 'checked' : ''} aria-label="${esc(r.memo)} を取り込む">
-          <div class="m"><p>${esc(r.memo)}${r.dup ? '<span class="tag">取込済</span>' : ''}${r.kind === 'refund' ? '<span class="tag">返金</span>' : ''}</p>
+          <div class="m"><p>${esc(r.memo)}${r.dup ? '<span class="tag">取込済</span>' : ''}${r.match ? '<span class="tag match">通知と照合</span>' : ''}${r.kind === 'refund' ? '<span class="tag">返金</span>' : ''}</p>
             <p class="small muted">${+r.date.slice(5, 7)}/${+r.date.slice(8)}${r.sub ? ' · ' + esc(r.sub.slice(0, 24)) : ''}${holders.length > 1 && r.holder ? ' · ' + esc(r.holder) : ''}</p></div>
           <span class="r"><span class="amt ${r.amount < 0 ? 'neg' : ''}">${r.amount < 0 ? '+' : ''}${yen(r.amount)}</span>
           <select data-n="${r.n}" aria-label="${esc(r.memo)} の部類">${options(r.category)}</select></span>
@@ -418,7 +433,8 @@
     }).join('');
     $('#importBody').insertAdjacentHTML('afterbegin', `<p class="imp-hint">部類はお店ごとに自動で仕分けました。違うものは右の欄で変えると、同じお店もまとめて変わり、次回から覚えます。${groups[other] ? `「${esc(other)}」は自動で決まらなかったものです。` : ''}</p>`);
     const sel = rows.filter(active);
-    $('#importDo').textContent = sel.length ? `${sel.length}件を取り込む` : '取り込む記録がありません';
+    const matched = sel.filter((r) => r.match).length;
+    $('#importDo').textContent = sel.length ? `${sel.length}件を取り込む${matched ? `(うち通知と照合 ${matched}件)` : ''}` : '取り込む記録がありません';
     $('#importDo').disabled = !sel.length;
   }
 
@@ -430,7 +446,7 @@
     const key = P.merchantKey(r.memo);
     const same = imp.rows.filter((x) => P.merchantKey(x.memo) === key);
     same.forEach((x) => { x.category = ev.target.value; });
-    state.rules[key] = ev.target.value; save();
+    state.rules[key] = ev.target.value; track({ settings: true }); save();
     const y = $('#importBody').scrollTop;
     renderImport();
     $('#importBody').scrollTop = y;
@@ -444,14 +460,22 @@
   $('#importClose').addEventListener('click', () => $('#importSheet').close());
   $('#importDo').addEventListener('click', () => {
     const withRefunds = $('#importRefunds').checked;
-    const list = imp.rows.filter((r) => r.on && (withRefunds || r.kind !== 'refund')).map((r) => ({
-      type: 'expense', amount: r.amount, category: r.category, memo: r.memo, date: r.date, src: r.src, holder: r.holder || undefined,
+    const chosen = imp.rows.filter((r) => r.on && (withRefunds || r.kind !== 'refund'));
+    // 通知で記録済みのものは、明細の内容(正式な店名・日付)で上書きして「確定」に
+    chosen.filter((r) => r.match).forEach((r) => {
+      const e = state.entries.find((x) => x.id === r.match);
+      if (e) { Object.assign(e, { date: r.date, memo: r.memo, category: r.category, src: r.src, holder: r.holder || undefined, status: 'confirmed' }); track({ ids: [e.id] }); }
+    });
+    const list = chosen.filter((r) => !r.match || !state.entries.some((x) => x.id === r.match)).map((r) => ({
+      type: 'expense', amount: r.amount, category: r.category, memo: r.memo, date: r.date, src: r.src, holder: r.holder || undefined, status: 'statement',
     }));
     $('#importSheet').close();
-    addEntries(list);
+    addEntries(list, { silent: true });
+    const matched = chosen.length - list.length;
+    toast(`${list.length}件を記録しました${matched ? `(通知と照合 ${matched}件)` : ''}`);
     // いちばん件数の多い月を表示
     const cnt = {};
-    list.forEach((e) => { const m = e.date.slice(0, 7); cnt[m] = (cnt[m] || 0) + 1; });
+    chosen.forEach((e) => { const m = e.date.slice(0, 7); cnt[m] = (cnt[m] || 0) + 1; });
     month = Object.entries(cnt).sort((a, b) => b[1] - a[1])[0][0];
     go('home');
   });
@@ -480,6 +504,179 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(hide, undo ? 5000 : 3000);
   }
+
+
+  // ---------- クラウド同期(Google スプレッドシート + Apps Script) ----------
+  const SYNC_KEY = 'kakei.sync';
+  let sync = { url: '', token: '', since: 0, dirty: [], deletes: [], settingsDirty: false, settingsAt: 0, last: 0, error: '' };
+  try { sync = { ...sync, ...JSON.parse(localStorage.getItem(SYNC_KEY) || '{}') }; } catch (_) {}
+  const saveSync = () => { try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); } catch (_) {} };
+  function cloudOn() { return !!(sync.url && sync.token); }
+  const settingsData = () => ({ budget: state.budget || 0, categories: state.categories, rules: state.rules });
+
+  /** 変更を記録して、少し後にクラウドへ送る */
+  let pushTimer;
+  function track({ ids = [], deletes = [], settings = false } = {}) {
+    if (!cloudOn()) return;
+    if (ids.length) { sync.dirty.push(...ids); sync.deletes = sync.deletes.filter((x) => !ids.includes(x)); }
+    if (deletes.length) { sync.deletes.push(...deletes); sync.dirty = sync.dirty.filter((x) => !deletes.includes(x)); }
+    if (settings) sync.settingsDirty = true;
+    sync.dirty = [...new Set(sync.dirty)];
+    sync.deletes = [...new Set(sync.deletes)];
+    saveSync();
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => syncNow(), 1200);
+  }
+
+  async function cloudCall(body) {
+    const res = await fetch(sync.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token: sync.token, ...body }), redirect: 'follow' });
+    let data;
+    try { data = await res.json(); } catch (_) { throw new Error('クラウドの応答を読めません(URLとデプロイ設定を確認)'); }
+    if (!data.ok && data.error) throw new Error(data.error);
+    return data;
+  }
+
+  let inflight = null, again = false;
+  function syncNow() {
+    if (!cloudOn()) return Promise.resolve();
+    if (inflight) { again = true; return inflight; }
+    const dirty = sync.dirty.slice(), deletes = sync.deletes.slice(), settingsDirty = sync.settingsDirty;
+    sync.dirty = []; sync.deletes = []; sync.settingsDirty = false;
+    const initial = !sync.since;
+    const changes = dirty.map((id) => state.entries.find((e) => e.id === id)).filter(Boolean);
+    renderSyncStatus('syncing');
+    inflight = (async () => {
+      try {
+        const data = await cloudCall({ action: 'sync', since: sync.since, changes, deletes, settings: settingsDirty ? { data: settingsData() } : undefined });
+        applyRemote(data, initial);
+        sync.since = data.serverTime;
+        sync.last = Date.now();
+        sync.error = '';
+      } catch (err) {
+        sync.dirty = [...new Set([...dirty, ...sync.dirty])];
+        sync.deletes = [...new Set([...deletes, ...sync.deletes])];
+        sync.settingsDirty = sync.settingsDirty || settingsDirty;
+        sync.error = String(err.message || err);
+      } finally {
+        saveSync();
+        inflight = null;
+        renderSyncStatus();
+        if (again) { again = false; syncNow(); }
+      }
+    })();
+    return inflight;
+  }
+
+  function applyRemote(data, initial) {
+    const pending = new Set([...sync.dirty, ...sync.deletes]);
+    const index = new Map(state.entries.map((e, i) => [e.id, i]));
+    const added = [];
+    for (const r of data.entries || []) {
+      if (pending.has(r.id)) continue; // 送信待ちの変更を優先
+      const i = index.get(r.id);
+      if (r.deleted) { if (i !== undefined) state.entries[i] = null; continue; }
+      const e = {};
+      for (const [k, v] of Object.entries(r)) if (v !== undefined && v !== null && v !== '' && k !== 'deleted') e[k] = v;
+      if (i === undefined) { index.set(e.id, state.entries.length); state.entries.push(e); added.push(e); }
+      else if (state.entries[i]) state.entries[i] = e;
+    }
+    state.entries = state.entries.filter(Boolean);
+    const st = data.settings;
+    if (st && st.data && !sync.settingsDirty && st.updatedAt > (sync.settingsAt || 0)) {
+      if (st.data.categories && st.data.categories.expense) state.categories = st.data.categories;
+      if (st.data.rules) state.rules = st.data.rules;
+      if (st.data.budget !== undefined) state.budget = st.data.budget;
+      sync.settingsAt = st.updatedAt;
+    } else if (st && !st.data && initial) {
+      sync.settingsDirty = true; // クラウドに設定がまだない → この端末の設定を送る
+      again = true;
+    } else if (st) sync.settingsAt = Math.max(sync.settingsAt || 0, st.updatedAt || 0);
+    save(); render();
+    const fromMuse = added.filter((e) => e.status === 'notified' || e.status === 'muse');
+    if (!initial && fromMuse.length) {
+      const e = fromMuse[0];
+      toast(fromMuse.length === 1 ? `Muse から記録: ${e.category} ${signedYen(e.amount)} ${e.memo || ''}` : `Muse から ${fromMuse.length}件の記録が届きました`);
+    }
+  }
+
+  function renderSyncStatus(mode) {
+    const el = $('#syncStatus');
+    const on = cloudOn();
+    $('#cloudBadge').hidden = !on;
+    $('#cloudBadge').classList.toggle('err', !!sync.error);
+    $('#cloudBadge').title = sync.error ? '同期エラー: ' + sync.error : 'クラウドと同期中';
+    $('#cloudForm').hidden = on;
+    $('#cloudOn').hidden = !on;
+    $('#museCloud').hidden = !on;
+    $('#museLocal').hidden = on;
+    $('#copyGuide').hidden = on;
+    $('#urlDetails').hidden = on;
+    $('#dataNote').textContent = on ? 'データは Google スプレッドシートとこの端末の両方に保存され、自動で同期されます。' : 'データはこの端末のブラウザ内だけに保存されます。';
+    if (!el) return;
+    if (!on) { el.textContent = '未接続(この端末のブラウザだけに保存しています)'; el.className = 'sync-status'; return; }
+    if (mode === 'syncing') { el.textContent = '同期中…'; el.className = 'sync-status'; return; }
+    const pend = sync.dirty.length + sync.deletes.length + (sync.settingsDirty ? 1 : 0);
+    if (sync.error) { el.textContent = `同期できませんでした: ${sync.error}${pend ? `(未送信 ${pend}件は次回送ります)` : ''}`; el.className = 'sync-status err'; return; }
+    const t = sync.last ? new Date(sync.last).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '';
+    el.textContent = `✓ 同期済み ${t}${pend ? ` · 未送信 ${pend}件` : ''}`;
+    el.className = 'sync-status ok';
+  }
+
+  $('#cloudForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const url = $('#cloudUrl').value.trim();
+    const token = $('#cloudToken').value.trim();
+    if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) { toast('Apps Script のウェブアプリURL(https://script.google.com/…/exec)を入力してください'); return; }
+    if (!token) { toast('トークンを入力してください'); return; }
+    const prev = { ...sync };
+    sync.url = url; sync.token = token;
+    loading('クラウドに接続しています…');
+    try {
+      const pong = await cloudCall({ action: 'ping' });
+      if (!pong.ok) throw new Error(pong.error || '接続できません');
+      const local = state.entries.length;
+      let send = false;
+      if (local) {
+        send = confirm(`この端末の記録 ${local}件をクラウドに送りますか?\n(クラウドにある記録 ${pong.count}件はそのまま残り、合わせて同期されます)`);
+        if (!send && !confirm(`この端末の記録 ${local}件を消して、クラウドの内容に置き換えますか?\n(「キャンセル」で接続を中止します)`)) throw new Error('接続を中止しました');
+      }
+      sync = { ...sync, since: 0, dirty: send ? state.entries.map((e) => e.id) : [], deletes: [], settingsDirty: send, settingsAt: 0, error: '' };
+      if (!send) state.entries = [];
+      saveSync();
+      await syncNow();
+      if (sync.error) throw new Error(sync.error);
+      toast('クラウドに接続しました');
+      render();
+    } catch (err) {
+      sync = prev; saveSync();
+      toast('接続できませんでした: ' + (err.message || err));
+    } finally { loading(''); renderSyncStatus(); }
+  });
+  $('#cloudSyncNow').addEventListener('click', () => syncNow());
+  $('#cloudOff').addEventListener('click', () => {
+    if (!confirm('クラウドとの接続を解除しますか?(この端末の記録はそのまま残ります。スプレッドシートのデータも消えません)')) return;
+    sync = { url: '', token: '', since: 0, dirty: [], deletes: [], settingsDirty: false, settingsAt: 0, last: 0, error: '' };
+    saveSync(); renderSyncStatus(); toast('接続を解除しました');
+  });
+  $('#copyGas').addEventListener('click', async () => {
+    try {
+      const code = await (await fetch('gas/Kakei.gs', { cache: 'no-store' })).text();
+      await navigator.clipboard.writeText(code);
+      toast('Apps Script のコードをコピーしました');
+    } catch (_) { toast('コピーできませんでした。GitHub の gas/Kakei.gs を開いてコピーしてください'); }
+  });
+  $('#notifyTest').addEventListener('click', async () => {
+    const text = $('#notifyText').value.trim();
+    if (!text) { toast('通知の本文を貼り付けてください'); return; }
+    try {
+      const r = await cloudCall({ action: 'notify', text });
+      $('#notifyResult').textContent = r.message || (r.ok ? '記録しました' : r.error);
+      if (r.ok) { $('#notifyText').value = ''; await syncNow(); }
+    } catch (err) { $('#notifyResult').textContent = 'エラー: ' + (err.message || err); }
+  });
+  setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, 60000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
+  window.addEventListener('online', () => syncNow());
 
   // ---------- Muse 連携 ----------
   const appUrl = () => location.origin + location.pathname;
@@ -518,12 +715,37 @@
       '返金は amount をマイナスにしてください。日付が分からない場合は今日、金額は円の整数です。',
     ].join('\n');
   }
+  function museCloudGuideText() {
+    const ex = cats().expense.map((c) => c.name).join('、');
+    const base = `${sync.url}?token=${sync.token}`;
+    return [
+      'あなたは私の家計簿「Kakei」への記帳係です。記録は私の Google スプレッドシートに保存されます。',
+      '',
+      '■ カードの支払い通知を受け取ったとき(毎回)',
+      'クレジットカード会社からの「カードご利用のお知らせ」「ご利用通知」などのメールやプッシュ通知を受け取ったら、その本文を加工せずそのまま次の宛先に送ってください。',
+      `  ・HTTP POST: ${base}`,
+      '    本文: 通知の本文そのまま(text/plain)、または JSON {"text": "通知の本文"}',
+      `  ・POSTできない場合はブラウザで開く: ${base}&action=notify&text=<通知の本文をURLエンコード>`,
+      '返ってくる JSON の message(例: 「記録しました: 食費 ¥1,234 セブン-イレブン(12/08)」)を私に一言で伝えてください。',
+      '「この通知はすでに記録済みです」と返ってきた場合は何も伝えなくて構いません。',
+      '「金額を読み取れませんでした」の場合は、通知の内容を私に見せてください。',
+      '',
+      '■ 私が口頭で支出・収入を伝えたとき',
+      `  HTTP POST: ${base}`,
+      '  本文(JSON): {"action":"add","entries":[{"date":"YYYY-MM-DD","type":"expense","amount":850,"category":"食費","memo":"ランチ"}]}',
+      `  支出の部類: ${ex}`,
+      '  収入は type を "income"、返金は amount をマイナスに。日付が分からなければ今日。',
+      '',
+      '※ この URL とトークンは私専用の鍵です。私以外には絶対に教えないでください。',
+    ].join('\n');
+  }
   async function copy(text, msg) {
     try { await navigator.clipboard.writeText(text); toast(msg); }
     catch (_) { $('#museInput').value = text; $('#museInput').closest('details').open = true; toast('コピーできないため下の欄に表示しました'); }
   }
   $('#copySummary').addEventListener('click', () => copy(museSummaryText(), 'まとめをコピーしました。Muse に貼り付けてください'));
   $('#copyGuide').addEventListener('click', () => copy(museGuideText(), '指示文をコピーしました。Muse に貼り付けてください'));
+  $('#copyCloudGuide').addEventListener('click', () => copy(museCloudGuideText(), '指示文をコピーしました。Muse に貼り付けてください'));
   $('#museImport').addEventListener('click', () => {
     const list = P.parseBulk($('#museInput').value, new Date(), opt());
     if (!list.length) { toast('読み取れる記録がありませんでした'); return; }
@@ -592,6 +814,7 @@
   $('#budgetForm').addEventListener('submit', (ev) => {
     ev.preventDefault();
     state.budget = Math.max(0, Math.round(+$('#budgetInput').value || 0));
+    track({ settings: true });
     save(); toast(state.budget ? `予算を ${yen(state.budget)} にしました` : '予算をなしにしました');
   });
 
@@ -614,7 +837,10 @@
       const data = JSON.parse(await f.text());
       if (Array.isArray(data.entries) && 'budget' in data) {
         if (!confirm(`${data.entries.length}件のバックアップで今のデータを置き換えますか?`)) return;
+        const keep = new Set(data.entries.map((e) => e.id));
+        track({ deletes: state.entries.filter((e) => !keep.has(e.id)).map((e) => e.id) });
         state = { entries: data.entries, budget: data.budget || 0, categories: data.categories || P.defaultCategories(), rules: data.rules || {} };
+        track({ ids: state.entries.map((e) => e.id), settings: true });
         save(); render(); toast('読み込みました');
       } else {
         const list = P.parseBulk(JSON.stringify(data), new Date(), opt());
@@ -625,7 +851,8 @@
     ev.target.value = '';
   });
   $('#resetAll').addEventListener('click', () => {
-    if (!confirm('すべての記録・予算・部類の設定を削除します。元に戻せません。よろしいですか?')) return;
+    if (!confirm(`すべての記録・予算・部類の設定を削除します。${cloudOn() ? 'クラウド(スプレッドシート)の記録も削除されます。' : ''}元に戻せません。よろしいですか?`)) return;
+    track({ deletes: state.entries.map((e) => e.id), settings: true });
     state = { entries: [], budget: 0, categories: P.defaultCategories(), rules: {} }; save(); render(); toast('削除しました');
   });
 
@@ -635,5 +862,7 @@
 
   go(location.hash.slice(1) || 'home');
   handleUrl();
+  renderSyncStatus();
+  syncNow();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

@@ -35,6 +35,7 @@ jobs:
           mkdir _site
           cp index.html style.css parser.js app.js pdfimport.js sw.js manifest.webmanifest icon.svg _site/
           cp -r vendor _site/
+          mkdir -p _site/gas && cp gas/Kakei.gs _site/gas/
           touch _site/.nojekyll
 
       - uses: actions/configure-pages@v5

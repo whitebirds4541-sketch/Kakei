@@ -5,6 +5,7 @@
   "description": "シンプルな家計簿Webアプリ(Muse連携)",
   "scripts": {
     "start": "npx --yes http-server -p 8080 -c-1 .",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "build:gas": "node scripts/build-gas.js"
   }
 }

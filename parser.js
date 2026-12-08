@@ -194,11 +194,80 @@
     return s.split(/\r?\n/).map((l) => l.replace(/^[-*・]\s*/, '')).map((l) => parseLine(l, now, opt)).filter(Boolean);
   }
 
+  // ---------------------------------------------------------------------------
+  // カード利用通知(メール・プッシュ通知)の読み取り
+  // ---------------------------------------------------------------------------
+  const ISSUERS = [
+    [/american\s*express|アメリカン・?エキスプレス|amex|アメックス/i, 'AMEX'],
+    [/楽天カード|rakuten card/i, '楽天カード'],
+    [/三井住友|vpass|olive/i, '三井住友カード'],
+    [/\bjcb\b|my\s*jcb/i, 'JCB'],
+    [/セゾン|saison/i, 'セゾン'],
+    [/エポス|epos/i, 'エポス'],
+    [/dカード|d\s*card/i, 'dカード'],
+    [/paypayカード|paypay\s*card/i, 'PayPayカード'],
+    [/イオンカード|aeon/i, 'イオンカード'],
+    [/ビューカード|view\s*card/i, 'ビューカード'],
+    [/オリコ|orico/i, 'オリコ'],
+    [/au\s*pay\s*カード/i, 'au PAYカード'],
+  ];
+  const LABEL_END = '[\\s:：】\\]）)＝=]*';
+  const field = (text, labels) => {
+    for (const l of labels) {
+      // 1行に「ご利用先: X ご利用金額: Y」と続く場合は次の「〇〇:」の手前まで
+      const m = text.match(new RegExp('(?:' + l + ')' + LABEL_END + '([^\\n]+?)(?=\\s+[^\\s:：]{2,12}\\s*[:：]|\\n|$)'));
+      if (m && m[1].trim()) return m[1].trim();
+    }
+    return '';
+  };
+
+  /**
+   * カード会社からの利用通知の本文 → 記録。読めなければ null。
+   * 例: 「【楽天カード】カード利用お知らせメール ■利用日: 2026/12/08 ■利用先: セブン-イレブン ■利用金額: 1,234 円」
+   *     「セブンイレブンで1,234円のご利用がありました」
+   */
+  function parseNotification(input, now = new Date(), opt = {}) {
+    const text = String(input || '').normalize('NFKC').replace(/\r/g, '').replace(/[■□◆◇●○]\s*(?=[^\s]{2,8}\s*[:：])/g, '\n');
+    if (!text.trim()) return null;
+
+    // 金額
+    let amtStr = field(text, ['ご?利用金額', 'お?支払い?金額', 'ご請求金額', '決済金額', 'ご?利用額', '金額']);
+    let m = amtStr.match(/[-−]?\s*[¥]?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\s*円)?/);
+    if (!m) m = text.match(/[¥]\s*(\d{1,3}(?:,\d{3})+|\d+)/) || text.match(/(\d{1,3}(?:,\d{3})+|\d+)\s*円/);
+    if (!m) return null;
+    let amount = parseInt(m[1].replace(/,/g, ''), 10);
+    if (!amount) return null;
+
+    // 日付(なければ今日)
+    let date = null;
+    const dateStr = field(text, ['ご?利用日時', 'ご?利用日', '利用日時', '決済日時', 'お取引日', '日時']) || text;
+    let d = dateStr.match(/(\d{4})\s*[/年.-]\s*(\d{1,2})\s*[/月.-]\s*(\d{1,2})/);
+    if (d) date = `${d[1]}-${pad(+d[2])}-${pad(+d[3])}`;
+    else if ((d = dateStr.match(/(\d{1,2})\s*[/月]\s*(\d{1,2})\s*日?/))) date = parseDate(`${+d[1]}/${+d[2]}`, now);
+    if (!date) date = ymd(now);
+
+    // 利用先
+    let merchant = field(text, ['ご?利用先', 'ご?利用店舗', 'ご?利用店名', '加盟店名?', 'ご?利用場所', '店舗名', 'お店', 'ご利用内容', '利用内容', 'お支払い先', '支払先']);
+    if (!merchant) {
+      const mm = text.match(/([^\n。、]+?)\s*(?:にて|で)\s*[¥]?\s*[\d,]+\s*円?\s*の(?:ご)?(?:利用|お支払い|決済)/);
+      if (mm) merchant = mm[1].replace(/^.*[:：]\s*/, '').replace(/^.*(?:カード|様)[\s、,]*/, '');
+    }
+    merchant = cleanMerchant(merchant.replace(/\s*(様|です|でした)\s*$/, '')).slice(0, 60);
+
+    // カード会社・利用者・取消
+    const issuer = (ISSUERS.find(([re]) => re.test(text)) || [null, 'カード'])[1];
+    const holder = field(text, ['ご?利用者', 'カード利用者', 'ご利用カード']).replace(/様$/, '').trim().slice(0, 20);
+    if (/取消|取り消し|キャンセル|返品|返金/.test(text)) amount = -amount;
+
+    const category = guessCategory('expense', merchant || text, opt);
+    return { type: 'expense', amount, category, memo: merchant, date, src: issuer, holder: holder && !/^(本人|ご本人)$/.test(holder) ? holder : undefined, status: 'notified' };
+  }
+
   const api = {
     DEFAULT_CATEGORIES, CATEGORIES: DEFAULT_CATEGORIES, SUB_MAP,
     defaultCategories: () => clone(DEFAULT_CATEGORIES),
     parseLine, parseBulk, parseAmount, parseDate, normalizeEntry, guessCategory, findCategory, fallbackCategory,
-    cleanMerchant, merchantKey, ymd,
+    cleanMerchant, merchantKey, ymd, parseNotification,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.KakeiParser = api;

@@ -246,3 +246,5 @@ body.dragging main { outline: 3px dashed var(--accent); outline-offset: -8px; bo
 .guide code { font-size: 12px; background: var(--bg); padding: 1px 4px; border-radius: 4px; }
 .guide a { color: var(--accent); }
 .tag.match { background: color-mix(in srgb, var(--income) 18%, transparent); color: var(--income); }
+.gas-link { display: block; color: var(--accent); }
+#gasCode { font-family: ui-monospace, Menlo, monospace; font-size: 11px; }

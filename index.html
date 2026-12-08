@@ -91,10 +91,12 @@
               <li><a href="https://sheets.new" target="_blank" rel="noopener">新しいスプレッドシート</a>を作り、名前を「Kakei 家計簿」などにします。</li>
               <li>メニューの <b>拡張機能 → Apps Script</b> を開きます。</li>
               <li>下のボタンでコードをコピーし、エディタの中身(<code>function myFunction…</code>)をすべて消して貼り付け、保存(💾)します。<br>
-                <button type="button" class="btn mt" id="copyGas">Apps Script のコードをコピー</button></li>
+                <button type="button" class="btn mt" id="copyGas">Apps Script のコードをコピー</button>
+                <a class="small mt gas-link" href="gas/Kakei.gs" target="_blank" rel="noopener">うまくコピーできないときはコードを別のタブで開く(⌘/Ctrl + A で全選択してコピー)</a>
+                <textarea id="gasCode" rows="6" readonly hidden aria-label="Apps Script のコード"></textarea></li>
               <li>上部の関数の選択欄で <b>setup</b> を選んで <b>実行</b>。権限の確認が出たら自分のアカウントで許可します(「このアプリは確認されていません」→「詳細」→「安全ではないページに移動」)。<br>実行ログに出る <b>トークン</b> を控えます。</li>
               <li>右上の <b>デプロイ → 新しいデプロイ</b> → 種類「ウェブアプリ」、実行ユーザー「自分」、アクセスできるユーザー「全員」でデプロイし、<b>ウェブアプリのURL</b>(…/exec)をコピーします。</li>
-              <li>下の欄にURLとトークンを入れて「接続する」を押します。ほかの端末でも同じURLとトークンで接続できます。</li>
+              <li>下の欄に、手順5の <b>…/exec で終わるURL</b> と手順4のトークンを入れて「接続する」を押します(Apps Script の編集画面のURLではありません)。ほかの端末でも同じURLとトークンで接続できます。</li>
             </ol>
           </details>
           <label class="field"><span class="small muted">ウェブアプリのURL</span><input id="cloudUrl" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec"></label>

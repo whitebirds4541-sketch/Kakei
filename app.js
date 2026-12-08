@@ -626,7 +626,8 @@
     ev.preventDefault();
     const url = $('#cloudUrl').value.trim();
     const token = $('#cloudToken').value.trim();
-    if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) { toast('Apps Script のウェブアプリURL(https://script.google.com/…/exec)を入力してください'); return; }
+    if (/\/home\/projects\/|\/edit(\?|#|$)|\/d\/[^/]+\/edit/.test(url)) { toast('これは Apps Script の編集画面のURLです。「デプロイ → 新しいデプロイ」で表示される …/exec で終わるURLを入れてください'); return; }
+    if (!/^https:\/\/script\.google(usercontent)?\.com\/.+\/(exec|dev)(\?.*)?$/.test(url)) { toast('「デプロイ」で表示されるウェブアプリのURL(https://script.google.com/macros/s/…/exec)を入れてください'); return; }
     if (!token) { toast('トークンを入力してください'); return; }
     const prev = { ...sync };
     sync.url = url; sync.token = token;
@@ -658,12 +659,29 @@
     sync = { url: '', token: '', since: 0, dirty: [], deletes: [], settingsDirty: false, settingsAt: 0, last: 0, error: '' };
     saveSync(); renderSyncStatus(); toast('接続を解除しました');
   });
+  // Apps Script のコードをコピー。Safari は「押した直後」しかコピーを許さないため、
+  // 読み込みを待つ Promise ごとクリップボードに渡す(ClipboardItem)。
+  let gasCodeP = null;
+  const gasCode = () => (gasCodeP ||= fetch('gas/Kakei.gs', { cache: 'no-store' }).then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); }).catch((e) => { gasCodeP = null; throw e; }));
+  $('#cloudForm .guide').addEventListener('toggle', (ev) => { if (ev.target.open) gasCode().catch(() => {}); });
   $('#copyGas').addEventListener('click', async () => {
     try {
-      const code = await (await fetch('gas/Kakei.gs', { cache: 'no-store' })).text();
-      await navigator.clipboard.writeText(code);
-      toast('Apps Script のコードをコピーしました');
-    } catch (_) { toast('コピーできませんでした。GitHub の gas/Kakei.gs を開いてコピーしてください'); }
+      if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': gasCode().then((t) => new Blob([t], { type: 'text/plain' })) })]);
+      } else {
+        await navigator.clipboard.writeText(await gasCode());
+      }
+      toast('コピーしました。Apps Script の画面に貼り付けてください');
+    } catch (_) {
+      // それでもだめなら、コードを表示して選択状態にする
+      try {
+        const ta = $('#gasCode');
+        ta.value = await gasCode();
+        ta.hidden = false;
+        ta.focus(); ta.select();
+        toast('自動でコピーできませんでした。表示した欄が選択されているので ⌘/Ctrl + C でコピーしてください');
+      } catch (__) { toast('コードを読み込めませんでした。「別のタブで開く」からコピーしてください'); }
+    }
   });
   $('#notifyTest').addEventListener('click', async () => {
     const text = $('#notifyText').value.trim();

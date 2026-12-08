@@ -1,7 +1,10 @@
 // Google Apps Script の最小限のまね。gas/Kakei.gs を Node で動かしてテストするために使います。
 const vm = require('vm');
 const crypto = require('crypto');
-const { build } = require('../../scripts/build-gas.js');
+const fs = require('fs');
+const path = require('path');
+// 利用者が実際に貼り付ける gas/Kakei.gs をそのまま動かす
+const GAS_CODE = () => fs.readFileSync(path.join(__dirname, '../../gas/Kakei.gs'), 'utf8');
 
 function colIndex(a1) { let n = 0; for (const ch of a1) n = n * 26 + (ch.charCodeAt(0) - 64); return n; }
 
@@ -40,7 +43,7 @@ class Sheet {
   }
 }
 
-function createGasEnv() {
+function createGasEnv({ code = GAS_CODE() } = {}) {
   const sheets = {};
   const props = {};
   const ss = {
@@ -70,7 +73,7 @@ function createGasEnv() {
     },
   };
   vm.createContext(context);
-  vm.runInContext(build(), context, { filename: 'Kakei.gs' });
+  vm.runInContext(code, context, { filename: 'Kakei.gs' });
   const call = (fn, arg) => JSON.parse(context[fn](arg).getContent());
   return {
     context, ss, sheets, props, logs,

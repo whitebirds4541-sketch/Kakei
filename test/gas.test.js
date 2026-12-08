@@ -12,8 +12,18 @@ function ready() {
   return { env, token };
 }
 
-test('gas/Kakei.gs は最新のソースからビルドされている', () => {
-  assert.strictEqual(fs.readFileSync(path.join(__dirname, '../gas/Kakei.gs'), 'utf8'), build(), 'npm run build:gas を実行してください');
+test('gas/Kakei.gs は最新のソースからビルドされている', async () => {
+  assert.strictEqual(fs.readFileSync(path.join(__dirname, '../gas/Kakei.gs'), 'utf8'), await build(), 'npm run build:gas を実行してください');
+});
+
+test('貼り付けで改行が消えても(1行につながっても)動く', () => {
+  const code = fs.readFileSync(path.join(__dirname, '../gas/Kakei.gs'), 'utf8').replace(/\r?\n/g, ' ');
+  const env = createGasEnv({ code });
+  const token = env.context.setup();
+  for (const fn of ['setup', 'resetToken', 'doGet', 'doPost']) assert.strictEqual(typeof env.context[fn], 'function', fn);
+  const r = env.post({ token, text: '【楽天カード】■利用日: 2026/12/07 ■利用先: セブン-イレブン ■利用金額: 1,234 円' });
+  assert.strictEqual(r.entry.amount, 1234);
+  assert.strictEqual(r.entry.memo, 'セブン-イレブン');
 });
 
 test('setup でシートとトークンができ、トークンなしは拒否', () => {

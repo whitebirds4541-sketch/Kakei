@@ -7,7 +7,8 @@ AI エージェント **Muse**(Windows ネイティブアプリとして提供�
 
 ```bash
 npm start        # http://localhost:8080 で起動(またはフォルダを任意の静的ホスティングに置くだけ)
-npm test         # テキスト解析のテスト
+npm install      # 初回のみ(テストと gas/Kakei.gs の生成に使う terser)
+npm test         # テスト
 ```
 
 ### GitHub Pages で公開
@@ -158,7 +159,7 @@ parser.js    部類の初期値・自動仕分け・テキスト/JSON 解析(Nod
 pdfimport.js PDF明細の読み取り(文字の復元・行の組み立て・明細の解釈)
 app.js       画面ロジック・保存・PDF取り込み・クラウド同期・Muse 連携
 gas/server.js クラウド側(Apps Script)のソース
-gas/Kakei.gs  Apps Script に貼る完成品(parser.js + server.js。npm run build:gas で生成)
+gas/Kakei.gs  Apps Script に貼る完成品(parser.js + server.js を1行に圧縮。npm run build:gas で生成)
 vendor/      pdf-lib(MIT)、文字番号→文字の対応表(PDF読み込み時だけ読み込み)
 sw.js        オフライン用 Service Worker
 ```

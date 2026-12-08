@@ -27,6 +27,9 @@ jobs:
         with:
           node-version: 22
 
+      - name: 依存パッケージのインストール
+        run: npm ci
+
       - name: テスト
         run: npm test
 

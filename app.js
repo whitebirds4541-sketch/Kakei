@@ -650,9 +650,37 @@
       render();
     } catch (err) {
       sync = prev; saveSync();
-      toast('接続できませんでした: ' + (err.message || err));
+      showDiag(err, url, token);
     } finally { loading(''); renderSyncStatus(); }
   });
+  /** 接続に失敗したときの原因の候補と、ブラウザで直接確かめるリンク */
+  function showDiag(err, url, token) {
+    const msg = String(err && err.message || err);
+    if (msg === '接続を中止しました') { $('#cloudDiag').hidden = true; toast(msg); return; }
+    const pingUrl = `${url}${url.includes('?') ? '&' : '?'}action=ping&token=${encodeURIComponent(token)}`;
+    let head, items;
+    if (/トークンが違います/.test(msg)) {
+      head = 'トークンが違います。';
+      items = ['Apps Script で setup を実行したときの「実行ログ」に出た トークン: のあとの英数字(40文字)だけを、前後の空白なしで入れてください。', 'resetToken を実行した場合は、新しいトークンを入れてください。'];
+    } else if (/setup/.test(msg)) {
+      head = 'まだ setup が実行されていません。';
+      items = ['Apps Script の上部で関数「setup」を選んで「実行」を押し、権限を許可してください。'];
+    } else {
+      head = 'Google から正しい応答をもらえませんでした。次の順に確認してください。';
+      items = [
+        'デプロイの「アクセスできるユーザー」が <b>全員</b> になっているか(「自分のみ」「Google アカウントを持つ全員」では接続できません)。<br>確認方法: デプロイ → デプロイを管理 → ✏️(編集)。',
+        'コードを貼り直したあとに、<b>新しいバージョンでデプロイし直したか</b>。デプロイ → デプロイを管理 → ✏️ → バージョン「新バージョン」→ デプロイ(URLは変わりません)。',
+        'URL が、デプロイ完了時に表示された <b>…/exec</b> で終わるものか。',
+      ];
+    }
+    $('#cloudDiag').innerHTML = `<p><b>接続できませんでした。</b>${esc(head)}</p><ol>${items.map((i) => `<li>${i}</li>`).join('')}</ol>
+      <p><a href="${esc(pingUrl)}" target="_blank" rel="noopener">ブラウザで直接開いて確認する</a></p>
+      <p class="small muted">開いた画面に <code>{"ok":true…</code> と出れば Google 側は正常です。ログイン画面や「アクセス権が必要です」が出たら①、「スクリプト関数が見つかりません」が出たら②が原因です。</p>
+      <p class="small muted">エラーの詳細: ${esc(msg)}</p>`;
+    $('#cloudDiag').hidden = false;
+    $('#cloudDiag').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  $('#cloudForm').addEventListener('input', () => { $('#cloudDiag').hidden = true; });
   $('#cloudSyncNow').addEventListener('click', () => syncNow());
   $('#cloudOff').addEventListener('click', () => {
     if (!confirm('クラウドとの接続を解除しますか?(この端末の記録はそのまま残ります。スプレッドシートのデータも消えません)')) return;

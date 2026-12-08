@@ -102,6 +102,7 @@
           <label class="field"><span class="small muted">ウェブアプリのURL</span><input id="cloudUrl" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec"></label>
           <label class="field"><span class="small muted">トークン</span><input id="cloudToken" type="password" autocomplete="off" placeholder="setup の実行ログに出た文字列"></label>
           <button class="btn primary" type="submit">接続する</button>
+          <div class="diag" id="cloudDiag" hidden role="alert"></div>
         </form>
         <div id="cloudOn" class="stack mt" hidden>
           <button class="btn" id="cloudSyncNow" type="button">今すぐ同期</button>
